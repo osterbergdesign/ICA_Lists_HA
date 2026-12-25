@@ -93,6 +93,30 @@
     "sync_now": {
       "name": "Synka nu",
       "description": "Läser ICA-listorna och kör speglingen direkt."
+    },
+    "lookup_product": {
+      "name": "Slå upp produkt",
+      "description": "Hämtar ICA:s produktpost för en streckkod (EAN) exakt som ICA returnerar den. Skriver ingenting.",
+      "fields": {
+        "ean": {
+          "name": "EAN",
+          "description": "Streckkoden, 8–14 siffror."
+        }
+      }
+    },
+    "store_offers": {
+      "name": "Butikens erbjudanden",
+      "description": "Hämtar aktuella erbjudanden i en butik (standard: din första favoritbutik). Skriver ingenting.",
+      "fields": {
+        "store_id": {
+          "name": "Butiks-ID",
+          "description": "Valfritt. ICA-butikens id."
+        },
+        "query": {
+          "name": "Sök",
+          "description": "Valfritt. Filtrera på namn eller märke."
+        }
+      }
     }
   }
 }

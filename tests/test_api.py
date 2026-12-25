@@ -257,3 +257,55 @@ async def test_moves_to_the_new_api_host_when_the_old_one_404s():
                 raise AssertionError("expected IcaApiError")
         finally:
             await new.stop()
+
+
+# ---------------------------------------------------------------- product lookup, stores and offers (read-only)
+async def test_product_lookup_returns_ica_record_untouched():
+    async with fake_env() as (fake, base, session):
+        auth, client = make(session, base)
+        await auth.async_login(PNR, PASSWORD)
+        product = await client.async_get_product("7310861000822")
+        assert product["name"] == "Mellanmjölk 1,5% 1l" and product["price"] == 17.9      # whatever ICA sends is kept
+        assert await client.async_get_product("7310861000823") is None                     # unknown code, not an error
+        assert await client.async_get_product("73108-610008 22") == product                # separators are ignored
+        try:
+            await client.async_get_product("123")
+        except api.IcaApiError as err:
+            assert err.status == 400
+        else:
+            raise AssertionError("short codes are refused")
+        assert fake.calls.count("product:7310861000822") == 2
+
+
+async def test_favorite_stores_and_offers():
+    async with fake_env() as (fake, base, session):
+        auth, client = make(session, base)
+        await auth.async_login(PNR, PASSWORD)
+        stores = await client.async_get_favorite_stores()
+        assert [s["id"] for s in stores] == [1003, 1004] and stores[0]["name"] == "ICA Test 1003" and stores[0]["city"] == "Luleå"
+        offers = await client.async_get_store_offers(stores[0]["id"])
+        assert [o["name"] for o in offers] == ["Mellanmjölk", "Pasta Penne"]
+        assert "offers:1003" in fake.calls
+
+
+async def test_product_lookup_does_not_move_the_list_host():
+    async with fake_env() as (fake, base, session):
+        auth, client = make(session, base)
+        await auth.async_login(PNR, PASSWORD)
+        before = client.api_base
+        await client.async_get_product("7310861000822")
+        assert client.api_base == before
+        assert [lst.name for lst in await client.async_get_lists()] == ["Handla", "Fest"]
+
+
+async def test_product_lookup_reports_geo_block():
+    async with fake_env() as (fake, base, session):
+        auth, client = make(session, base)
+        await auth.async_login(PNR, PASSWORD)
+        fake.geo_block = True
+        try:
+            await client.async_get_product("7310861000822")
+        except api.IcaGeoBlockedError:
+            pass
+        else:
+            raise AssertionError("geo block is reported")

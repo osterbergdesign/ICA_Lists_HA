@@ -93,6 +93,30 @@
     "sync_now": {
       "name": "Sync now",
       "description": "Reads the ICA lists and runs the mirror right away."
+    },
+    "lookup_product": {
+      "name": "Look up product",
+      "description": "Returns ICA's product record for a barcode (EAN) exactly as ICA sends it. Read-only.",
+      "fields": {
+        "ean": {
+          "name": "EAN",
+          "description": "The barcode, 8 to 14 digits."
+        }
+      }
+    },
+    "store_offers": {
+      "name": "Store offers",
+      "description": "Returns current offers at a store (default: your first favourite store). Read-only.",
+      "fields": {
+        "store_id": {
+          "name": "Store ID",
+          "description": "Optional. The ICA store id."
+        },
+        "query": {
+          "name": "Search",
+          "description": "Optional. Filter by name or brand."
+        }
+      }
     }
   }
 }

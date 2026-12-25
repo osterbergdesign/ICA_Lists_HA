@@ -28,6 +28,8 @@ ISSUE_GEO_BLOCKED: Final = "geo_blocked"
 ISSUE_MIRROR_LIST_MISSING: Final = "mirror_list_missing"
 
 SERVICE_SYNC_NOW: Final = "sync_now"
+SERVICE_LOOKUP_PRODUCT: Final = "lookup_product"
+SERVICE_STORE_OFFERS: Final = "store_offers"
 
 
 def auth_store_key(account: str) -> str:

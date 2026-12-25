@@ -43,6 +43,11 @@ class FakeIca:
         r.add_post(f"{base}/list/{{list_id}}/row", self.add_row)
         r.add_put(f"{base}/row/{{row_id}}", self.put_row)
         r.add_delete(f"{base}/row/{{row_id}}", self.delete_row)
+        mobile = "/sverige/digx/mobile"
+        r.add_get(f"{mobile}/productservice/v1/product/{{ean}}", self.product)
+        r.add_get(f"{mobile}/storeservice/v1/favorites", self.favorites)
+        r.add_get(f"{mobile}/storeservice/v1/stores/{{store_id}}", self.store)
+        r.add_get(f"{mobile}/offerservice/v1/offersdiscounts/{{store_id}}", self.offers)
         self.runner: web.AppRunner | None = None
         self.base = ""
         # behaviour switches
@@ -66,6 +71,16 @@ class FakeIca:
         self.login_posts = 0
         self.full_logins = 0
         self.refreshes = 0
+        self.products = {
+            "7310861000822": {"gtin": "7310861000822", "name": "Mellanmjölk 1,5% 1l", "articleId": 123, "articleGroupId": 45,
+                              "price": 17.9},
+        }
+        self.favorite_ids = [1003, 1004]
+        self.offers_data = [
+            {"name": "Mellanmjölk", "brand": "ICA", "packageInformation": "1l", "isPersonal": False,
+             "parsedMechanics": {"value1": "2", "value2": "för", "value3": "30", "unitSign": ":-"}},
+            {"name": "Pasta Penne", "brand": "Barilla", "packageInformation": "500g", "isPersonal": True},
+        ]
         self.lists_data = [
             {
                 "id": "L-HANDLA",
@@ -327,3 +342,25 @@ class FakeIca:
         lst["rows"].remove(row)
         self.calls.append(f"delete:{row['text']}")
         return web.Response(status=200)
+
+    async def product(self, request: web.Request) -> web.Response:
+        self._api_auth(request)
+        self.calls.append(f"product:{request.match_info['ean']}")
+        found = self.products.get(request.match_info["ean"])
+        if found is None:
+            raise web.HTTPNotFound()
+        return web.json_response(found)
+
+    async def favorites(self, request: web.Request) -> web.Response:
+        self._api_auth(request)
+        return web.json_response({"favoriteStores": self.favorite_ids})
+
+    async def store(self, request: web.Request) -> web.Response:
+        self._api_auth(request)
+        sid = int(request.match_info["store_id"])
+        return web.json_response({"id": sid, "marketingName": f"ICA Test {sid}", "address": {"city": "Luleå"}})
+
+    async def offers(self, request: web.Request) -> web.Response:
+        self._api_auth(request)
+        self.calls.append(f"offers:{request.match_info['store_id']}")
+        return web.json_response({"offers": self.offers_data})

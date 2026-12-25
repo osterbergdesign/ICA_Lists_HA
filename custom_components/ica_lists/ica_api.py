@@ -50,6 +50,10 @@ AUTHORIZE_PATH = "/oauth/v2/authorize"
 REGISTER_PATH = "/register"
 LOGIN_PATH = "/authn/authenticate/IcaCustomers"
 LISTS_PATH = "/sverige/digx/shopping-list/v1/api"
+# Read-only app services (paths as used by kanylbullen/ica-mcp, MIT): products by EAN, favourite stores, store offers.
+PRODUCT_PATH = "/sverige/digx/mobile/productservice/v1"
+STORE_PATH = "/sverige/digx/mobile/storeservice/v1"
+OFFER_PATH = "/sverige/digx/mobile/offerservice/v1"
 
 # Public values built into the ICA app. The app uses them to register itself
 # with ICA's login server before each login; the same values are used by the
@@ -869,6 +873,67 @@ class IcaClient:
         """Remove an item. An item that is already gone counts as removed."""
         await self._api("DELETE", f"/row/{row_id}", allow_404=True)
 
+    async def _get_any_host(self, prefix: str, path: str, *, allow_404: bool = False) -> Any:
+        """GET from an app service. A 404 or an unreachable host moves on to the other known API hosts;
+        the list host in use (self._base) is left alone. allow_404 only counts on the last host, so a host
+        that does not serve the service is not mistaken for "unknown code"."""
+        bases = [self._base, *(b for b in self._bases if b != self._base)]
+        first_error: IcaError | None = None
+        keep = self._base
+        try:
+            for i, base in enumerate(bases):
+                self._base = base
+                last = i == len(bases) - 1
+                try:
+                    return await self._api(
+                        "GET", path, allow_404=allow_404 and last, prefix=prefix
+                    )
+                except (IcaApiError, IcaConnectionError) as err:
+                    if isinstance(err, IcaGeoBlockedError) or (
+                        isinstance(err, IcaApiError) and err.status != 404
+                    ):
+                        raise
+                    first_error = first_error or err
+        finally:
+            self._base = keep
+        assert first_error is not None
+        raise first_error
+
+    async def async_get_product(self, ean: str) -> dict[str, Any] | None:
+        """ICA's product record for an EAN/GTIN exactly as ICA returns it (None = unknown code)."""
+        ean = re.sub(r"\D", "", str(ean))
+        if not 8 <= len(ean) <= 14:
+            raise IcaApiError(400, "That is not an EAN/GTIN (8 to 14 digits)")
+        data = await self._get_any_host(PRODUCT_PATH, f"/product/{ean}", allow_404=True)
+        return data if isinstance(data, dict) else None
+
+    async def async_get_favorite_stores(self) -> list[dict[str, Any]]:
+        """The user's favourite ICA stores: [{id, name, city}] (first = primary)."""
+        data = await self._get_any_host(STORE_PATH, "/favorites")
+        ids = data.get("favoriteStores", []) if isinstance(data, dict) else []
+        stores: list[dict[str, Any]] = []
+        for store_id in ids:
+            info: Any = None
+            try:
+                info = await self._get_any_host(STORE_PATH, f"/stores/{store_id}")
+            except IcaApiError:
+                pass
+            info = info if isinstance(info, dict) else {}
+            stores.append(
+                {
+                    "id": info.get("id", store_id),
+                    "name": info.get("marketingName"),
+                    "city": (info.get("address") or {}).get("city"),
+                }
+            )
+        return stores
+
+    async def async_get_store_offers(self, store_id: int | str) -> list[dict[str, Any]]:
+        """Current offers at a store, as ICA returns them."""
+        data = await self._get_any_host(OFFER_PATH, f"/offersdiscounts/{store_id}")
+        offers = data.get("offers", []) if isinstance(data, dict) else []
+        return [o for o in offers if isinstance(o, dict)]
+
     async def _api(
         self,
         method: str,
@@ -877,6 +942,7 @@ class IcaClient:
         payload: Any = None,
         allow_404: bool = False,
         retry: bool = True,
+        prefix: str = LISTS_PATH,
     ) -> Any:
         token = await self._auth.async_access_token()
         headers = {
@@ -888,7 +954,7 @@ class IcaClient:
         try:
             async with self._session.request(
                 method,
-                f"{self._base}{LISTS_PATH}{path}",
+                f"{self._base}{prefix}{path}",
                 json=payload,
                 headers=headers,
                 timeout=TIMEOUT,
@@ -904,7 +970,7 @@ class IcaClient:
             # The token can die before its time; get a fresh one and try once more.
             await self._auth.async_access_token(force_refresh=True)
             return await self._api(
-                method, path, payload=payload, allow_404=allow_404, retry=False
+                method, path, payload=payload, allow_404=allow_404, retry=False, prefix=prefix
             )
         if status == 401:
             raise IcaAuthError("ICA refused the login token")

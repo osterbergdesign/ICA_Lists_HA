@@ -1,1 +1,23 @@
 sync_now:
+
+lookup_product:
+  fields:
+    ean:
+      required: true
+      example: "7310861000822"
+      selector:
+        text:
+
+store_offers:
+  fields:
+    store_id:
+      required: false
+      selector:
+        number:
+          min: 1
+          mode: box
+    query:
+      required: false
+      example: mjölk
+      selector:
+        text:

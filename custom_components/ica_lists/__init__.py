@@ -5,10 +5,11 @@ from __future__ import annotations
 from typing import Any
 
 import aiohttp
+import voluptuous as vol
 
 from homeassistant.const import CONF_PASSWORD, Platform
-from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.storage import Store
@@ -21,6 +22,8 @@ from .const import (
     CONF_PERSONNUMMER,
     CONF_REMEMBER,
     DOMAIN,
+    SERVICE_LOOKUP_PRODUCT,
+    SERVICE_STORE_OFFERS,
     SERVICE_SYNC_NOW,
     STORAGE_VERSION,
     auth_store_key,
@@ -28,7 +31,7 @@ from .const import (
 )
 from .coordinator import IcaConfigEntry, IcaCoordinator, IcaRuntime
 from .debuglog import async_get_debug_log
-from .ica_api import IcaAuth, IcaClient, IcaToken
+from .ica_api import IcaAuth, IcaClient, IcaError, IcaToken
 from .mirror import IcaMirror
 
 PLATFORMS = [Platform.TODO]
@@ -46,6 +49,56 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                 await runtime.mirror.async_sync()
 
     hass.services.async_register(DOMAIN, SERVICE_SYNC_NOW, _sync_now)
+
+    def _client() -> IcaClient:
+        entries = hass.config_entries.async_loaded_entries(DOMAIN)
+        if not entries:
+            raise HomeAssistantError("ICA Lists is not set up")
+        runtime: IcaRuntime = entries[0].runtime_data
+        return runtime.client
+
+    async def _lookup_product(call: ServiceCall) -> dict[str, Any]:
+        """Read-only: ICA's product record for an EAN, as returned (so any price field is visible)."""
+        try:
+            product = await _client().async_get_product(call.data["ean"])
+        except IcaError as err:
+            raise HomeAssistantError(str(err)) from err
+        return {"found": product is not None, "product": product}
+
+    async def _store_offers(call: ServiceCall) -> dict[str, Any]:
+        """Read-only: current offers at a store (default: the first favourite store)."""
+        client = _client()
+        try:
+            stores = await client.async_get_favorite_stores()
+            store_id = call.data.get("store_id") or (stores[0]["id"] if stores else None)
+            if store_id is None:
+                raise HomeAssistantError("No favourite ICA store set in the ICA app")
+            offers = await client.async_get_store_offers(store_id)
+        except IcaError as err:
+            raise HomeAssistantError(str(err)) from err
+        query = str(call.data.get("query") or "").strip().lower()
+        if query:
+            offers = [
+                o for o in offers if query in f"{o.get('name', '')} {o.get('brand', '')}".lower()
+            ]
+        return {"store_id": store_id, "stores": stores, "count": len(offers), "offers": offers}
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_LOOKUP_PRODUCT,
+        _lookup_product,
+        schema=vol.Schema({vol.Required("ean"): cv.string}),
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_STORE_OFFERS,
+        _store_offers,
+        schema=vol.Schema(
+            {vol.Optional("store_id"): vol.Coerce(int), vol.Optional("query"): cv.string}
+        ),
+        supports_response=SupportsResponse.ONLY,
+    )
     return True
 
 
